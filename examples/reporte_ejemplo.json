@@ -1,0 +1,32 @@
+{
+  "timestamp": "2026-07-03 15:15:30",
+  "hostname": "vm",
+  "nivel_alerta_general": "CRITICO",
+  "metricas": {
+    "cpu": {
+      "valor": 96.2,
+      "unidad": "%",
+      "estado": "CRITICO",
+      "umbral_advertencia": 70,
+      "umbral_critico": 90
+    },
+    "memoria": {
+      "total_mb": 3997.0,
+      "usada_mb": 3850.0,
+      "disponible_mb": 147.0,
+      "disponible_pct": 3.68,
+      "estado": "CRITICO",
+      "umbral_advertencia_pct": 20,
+      "umbral_critico_pct": 10
+    },
+    "disco": {
+      "total_gb": 252.0,
+      "usado_gb": 231.0,
+      "disponible_gb": 21.0,
+      "usado_pct": 92.0,
+      "estado": "CRITICO",
+      "umbral_advertencia_pct": 80,
+      "umbral_critico_pct": 90
+    }
+  }
+}

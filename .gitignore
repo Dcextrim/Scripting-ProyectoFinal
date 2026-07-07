@@ -1,0 +1,17 @@
+# Credenciales reales
+config/telegram_config.env
+
+# Archivos generados en ejecucion
+data/
+logs/
+
+# Caches y temporales
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Archivos de sistema/editor
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
