@@ -40,6 +40,15 @@ pwsh scripts/procesar_metricas.ps1 -RutaCsv data/metricas.csv -RutaJson data/rep
 python3 scripts/enviar_alerta.py data/reporte.json --dry-run
 ```
 
+Para usar los eventos simulados `SystemHealthMonitor` generados en
+`/var/log/syslog` por el script del profesor:
+
+```bash
+./scripts/recolectar_metricas.sh data/metricas.csv --source syslog
+pwsh scripts/procesar_metricas.ps1 -RutaCsv data/metricas.csv -RutaJson data/reporte.json
+python3 scripts/enviar_alerta.py data/reporte.json --dry-run
+```
+
 ## Configuracion de Telegram
 
 ```bash
@@ -57,6 +66,13 @@ subirse al repositorio.
 ```bash
 source config/telegram_config.env
 ./scripts/run_pipeline.sh
+```
+
+Para ejecutar el pipeline completo usando los eventos simulados del syslog:
+
+```bash
+source config/telegram_config.env
+./scripts/run_pipeline.sh --source syslog
 ```
 
 ## Ayuda

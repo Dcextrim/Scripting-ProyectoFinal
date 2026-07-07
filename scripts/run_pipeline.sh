@@ -33,8 +33,14 @@ Ejecuta las tres fases del proyecto en orden:
   3. Python envia la alerta a Telegram.
 
 USO:
-  ./scripts/run_pipeline.sh
+  ./scripts/run_pipeline.sh [--source real|syslog]
   ./scripts/run_pipeline.sh --help
+
+OPCIONES:
+  --source, --fuente   Fuente de metricas para la Fase 1.
+                       real: metricas reales del sistema.
+                       syslog: eventos SystemHealthMonitor simulados.
+                       Valor por defecto: real
 
 REQUISITOS:
   - Ejecutar en Linux o WSL con Bash disponible.
@@ -51,13 +57,61 @@ EJEMPLO:
   cd ~/Proyecto-Scripting
   source config/telegram_config.env
   ./scripts/run_pipeline.sh
+  ./scripts/run_pipeline.sh --source syslog
 AYUDA
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || "${1:-}" == "help" ]]; then
-    mostrar_ayuda
-    exit 0
-fi
+FUENTE_METRICAS="${FUENTE_METRICAS:-real}"
+
+mostrar_error() {
+    echo "[ERROR] $*" >&2
+}
+
+normalizar_fuente_metricas() {
+    case "$1" in
+        real|live|sistema)
+            echo "real"
+            ;;
+        syslog|simulada|simulado)
+            echo "syslog"
+            ;;
+        *)
+            mostrar_error "Fuente de metricas no valida: $1. Usa real o syslog."
+            exit 1
+            ;;
+    esac
+}
+
+parsear_argumentos() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help|help)
+                mostrar_ayuda
+                exit 0
+                ;;
+            --source|--fuente)
+                if [[ $# -lt 2 ]]; then
+                    mostrar_error "La opcion $1 requiere un valor: real o syslog."
+                    exit 1
+                fi
+                FUENTE_METRICAS="$(normalizar_fuente_metricas "$2")"
+                shift 2
+                ;;
+            --source=*|--fuente=*)
+                FUENTE_METRICAS="$(normalizar_fuente_metricas "${1#*=}")"
+                shift
+                ;;
+            *)
+                mostrar_error "Opcion no reconocida: $1"
+                exit 1
+                ;;
+        esac
+    done
+
+    FUENTE_METRICAS="$(normalizar_fuente_metricas "$FUENTE_METRICAS")"
+}
+
+parsear_argumentos "$@"
 
 DIR_BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CSV_METRICAS="$DIR_BASE/data/metricas.csv"
@@ -69,7 +123,7 @@ echo "===================================================="
 
 echo ""
 echo ">> FASE 1: Recolección (Bash)"
-bash "$DIR_BASE/scripts/recolectar_metricas.sh" "$CSV_METRICAS"
+bash "$DIR_BASE/scripts/recolectar_metricas.sh" "$CSV_METRICAS" --source "$FUENTE_METRICAS"
 
 echo ""
 echo ">> FASE 2: Procesamiento y Análisis (PowerShell/pwsh)"

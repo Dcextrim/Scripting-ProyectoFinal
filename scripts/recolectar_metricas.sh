@@ -36,16 +36,25 @@ mostrar_ayuda() {
 recolectar_metricas.sh
 
 FASE 1 - RECOLECCION (Bash)
-Recolecta metricas reales de CPU, memoria RAM y disco en Linux, y agrega
-una nueva fila a un archivo CSV.
+Recolecta metricas de CPU, memoria RAM y disco en Linux, y agrega una nueva
+fila a un archivo CSV.
+
+Puede trabajar en dos modos:
+  real    Lee metricas reales del sistema con /proc/stat, free y df.
+  syslog  Lee el ultimo evento SystemHealthMonitor generado por el script
+          de simulacion proporcionado por el profesor.
 
 USO:
-  ./scripts/recolectar_metricas.sh [ruta_salida.csv]
+  ./scripts/recolectar_metricas.sh [ruta_salida.csv] [--source real|syslog]
   ./scripts/recolectar_metricas.sh --help
 
 ARGUMENTOS:
   ruta_salida.csv   Ruta donde se guardaran las metricas.
                     Valor por defecto: ./data/metricas.csv
+
+OPCIONES:
+  --source, --fuente   Fuente de metricas: real o syslog.
+                       Valor por defecto: real
 
 SALIDA CSV:
   timestamp,hostname,cpu_uso_pct,mem_total_mb,mem_usada_mb,
@@ -54,21 +63,74 @@ SALIDA CSV:
 
 EJEMPLOS:
   ./scripts/recolectar_metricas.sh data/metricas.csv
-  ./scripts/recolectar_metricas.sh
+  ./scripts/recolectar_metricas.sh data/metricas.csv --source syslog
+  FUENTE_METRICAS=syslog ./scripts/recolectar_metricas.sh data/metricas.csv
 AYUDA
 }
-
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || "${1:-}" == "help" ]]; then
-    mostrar_ayuda
-    exit 0
-fi
 
 # ------------------------------------------------------------------------
 # Configuración
 # ------------------------------------------------------------------------
-ARCHIVO_SALIDA="${1:-./data/metricas.csv}"
+ARCHIVO_SALIDA="./data/metricas.csv"
+FUENTE_METRICAS="${FUENTE_METRICAS:-real}"
 PARTICION_A_MONITOREAR="/"          # Partición de disco a monitorear
 INTERVALO_MUESTREO_CPU=1            # Segundos entre muestras para calcular %CPU
+SYSLOG_ARCHIVO="${SYSLOG_ARCHIVO:-/var/log/syslog}"
+SYSLOG_TAG="SystemHealthMonitor"
+
+mostrar_error() {
+    echo "[ERROR] $*" >&2
+}
+
+normalizar_fuente_metricas() {
+    case "$1" in
+        real|live|sistema)
+            echo "real"
+            ;;
+        syslog|simulada|simulado)
+            echo "syslog"
+            ;;
+        *)
+            mostrar_error "Fuente de metricas no valida: $1. Usa real o syslog."
+            exit 1
+            ;;
+    esac
+}
+
+parsear_argumentos() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help|help)
+                mostrar_ayuda
+                exit 0
+                ;;
+            --source|--fuente)
+                if [[ $# -lt 2 ]]; then
+                    mostrar_error "La opcion $1 requiere un valor: real o syslog."
+                    exit 1
+                fi
+                FUENTE_METRICAS="$(normalizar_fuente_metricas "$2")"
+                shift 2
+                ;;
+            --source=*|--fuente=*)
+                FUENTE_METRICAS="$(normalizar_fuente_metricas "${1#*=}")"
+                shift
+                ;;
+            -*)
+                mostrar_error "Opcion no reconocida: $1"
+                exit 1
+                ;;
+            *)
+                ARCHIVO_SALIDA="$1"
+                shift
+                ;;
+        esac
+    done
+
+    FUENTE_METRICAS="$(normalizar_fuente_metricas "$FUENTE_METRICAS")"
+}
+
+parsear_argumentos "$@"
 
 # Crear el directorio de salida si no existe
 mkdir -p "$(dirname "$ARCHIVO_SALIDA")"
@@ -151,11 +213,81 @@ obtener_metricas_disco() {
     echo "$total,$usado,$disponible,$usado_pct"
 }
 
+obtener_ultima_linea_syslog() {
+    if [[ ! -r "$SYSLOG_ARCHIVO" ]]; then
+        mostrar_error "No se puede leer $SYSLOG_ARCHIVO. Ejecuta primero el script del profesor o revisa permisos."
+        return 1
+    fi
+
+    awk -v tag="$SYSLOG_TAG" '$0 ~ tag { linea = $0 } END { if (linea) print linea }' "$SYSLOG_ARCHIVO"
+}
+
+obtener_timestamp_syslog() {
+    local linea="$1"
+
+    if [[ "$linea" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2}:[0-9]{2}) ]]; then
+        echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+    else
+        obtener_timestamp
+    fi
+}
+
+construir_fila_desde_sistema() {
+    local timestamp hostname_equipo cpu_pct mem_datos disco_datos
+
+    timestamp=$(obtener_timestamp)
+    hostname_equipo=$(hostname)
+    cpu_pct=$(obtener_uso_cpu)
+    mem_datos=$(obtener_metricas_memoria)
+    disco_datos=$(obtener_metricas_disco)
+
+    echo "${timestamp},${hostname_equipo},${cpu_pct},${mem_datos},${disco_datos}"
+}
+
+construir_fila_desde_syslog() {
+    local linea timestamp hostname_equipo
+    local cpu_pct disco_usado_pct ram_disponible_mb
+    local mem_total_mb mem_usada_mb mem_disponible_pct
+    local disco_total_gb disco_usado_gb disco_disponible_gb
+
+    linea=$(obtener_ultima_linea_syslog)
+    if [[ -z "$linea" ]]; then
+        mostrar_error "No se encontraron eventos $SYSLOG_TAG en $SYSLOG_ARCHIVO."
+        exit 1
+    fi
+
+    cpu_pct=$(echo "$linea" | sed -n 's/.*CPU_USAGE=\([0-9][0-9]*\)%.*/\1/p')
+    disco_usado_pct=$(echo "$linea" | sed -n 's/.*DISK_USAGE=\([0-9][0-9]*\)%.*/\1/p')
+    ram_disponible_mb=$(echo "$linea" | sed -n 's/.*RAM_FREE=\([0-9][0-9]*\)MB.*/\1/p')
+
+    if [[ -z "$cpu_pct" || -z "$disco_usado_pct" || -z "$ram_disponible_mb" ]]; then
+        mostrar_error "El ultimo evento $SYSLOG_TAG no tiene el formato esperado."
+        echo "Evento: $linea" >&2
+        exit 1
+    fi
+
+    timestamp=$(obtener_timestamp_syslog "$linea")
+    hostname_equipo=$(hostname)
+
+    mem_total_mb=$(free -m | awk '/^Mem:/ {print $2}')
+    if [[ "$ram_disponible_mb" -gt "$mem_total_mb" ]]; then
+        ram_disponible_mb="$mem_total_mb"
+    fi
+    mem_usada_mb=$((mem_total_mb - ram_disponible_mb))
+    mem_disponible_pct=$(awk -v disponible="$ram_disponible_mb" -v total="$mem_total_mb" 'BEGIN { printf "%.2f", (disponible / total) * 100 }')
+
+    disco_total_gb=$(df -BG "$PARTICION_A_MONITOREAR" | awk 'NR==2 {gsub("G", "", $2); print $2}')
+    disco_usado_gb=$(awk -v total="$disco_total_gb" -v pct="$disco_usado_pct" 'BEGIN { printf "%.2f", total * pct / 100 }')
+    disco_disponible_gb=$(awk -v total="$disco_total_gb" -v usado="$disco_usado_gb" 'BEGIN { printf "%.2f", total - usado }')
+
+    echo "${timestamp},${hostname_equipo},${cpu_pct},${mem_total_mb},${mem_usada_mb},${ram_disponible_mb},${mem_disponible_pct},${disco_total_gb},${disco_usado_gb},${disco_disponible_gb},${disco_usado_pct}"
+}
+
 # ------------------------------------------------------------------------
 # Programa principal
 # ------------------------------------------------------------------------
 main() {
-    local timestamp hostname cpu_pct mem_datos disco_datos
+    local fila
     local encabezado="timestamp,hostname,cpu_uso_pct,mem_total_mb,mem_usada_mb,mem_disponible_mb,mem_disponible_pct,disco_total_gb,disco_usado_gb,disco_disponible_gb,disco_usado_pct"
 
     # Si el archivo no existe, escribir encabezado
@@ -163,16 +295,19 @@ main() {
         echo "$encabezado" > "$ARCHIVO_SALIDA"
     fi
 
-    timestamp=$(obtener_timestamp)
-    hostname=$(hostname)
-    cpu_pct=$(obtener_uso_cpu)
-    mem_datos=$(obtener_metricas_memoria)
-    disco_datos=$(obtener_metricas_disco)
+    case "$FUENTE_METRICAS" in
+        real)
+            fila=$(construir_fila_desde_sistema)
+            ;;
+        syslog)
+            fila=$(construir_fila_desde_syslog)
+            ;;
+    esac
 
-    local fila="${timestamp},${hostname},${cpu_pct},${mem_datos},${disco_datos}"
     echo "$fila" >> "$ARCHIVO_SALIDA"
 
     echo "[OK] Métricas recolectadas y guardadas en: $ARCHIVO_SALIDA"
+    echo "     Fuente: $FUENTE_METRICAS"
     echo "     $fila"
 }
 
